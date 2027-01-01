@@ -1,4 +1,15 @@
-// Package gosig computes Go refactoring candidates on private copies of a trusted module.
+// Package gosig computes type-checked Go refactorings without modifying the input.
+//
+// Pass a complete, trusted module as [Files]. Select a declaration by relative
+// file path and signature, such as Get(int) or *Store.Get(int). [Rename] also
+// accepts a defined type selector such as "type Store".
+//
+// [Append] and [Rename] run local Go tools on temporary copies. Dependencies
+// must be cached. Analysis covers the default build and the integration tag
+// when declared. Rename also requires gopls on PATH.
+//
+// Inspect [Candidate.Diagnostics] before using the replacement files. Callers
+// own freshness checks, persistence and recovery. Errors return no edits.
 package gosig
 
 import (
@@ -15,10 +26,12 @@ type Files map[string][]byte
 // Omit Argument to leave calls unchanged and report their locations.
 // If Position is supplied it must equal the current arity.
 type AppendParameter struct {
-	File, Symbol string
-	Name, Type   string
-	Argument     *string
-	Position     *int
+	File     string  // Module-relative path to the declaration.
+	Symbol   string  // Original signature, including the receiver for a method.
+	Name     string  // New parameter name.
+	Type     string  // Go type as written in the declaring file.
+	Argument *string // One Go expression for every direct call, or nil.
+	Position *int
 }
 
 // Change contains the full replacement bytes and number of edits in one file.
@@ -42,6 +55,7 @@ type Candidate struct {
 }
 
 // Refusal is a machine-readable reason for returning no candidate.
+// Use errors.Is(err, gosig.Refusal("unsupported")) to test a specific reason.
 type Refusal string
 
 func (r Refusal) Error() string { return string(r) }

@@ -1,86 +1,94 @@
 # gosig
 
-Compute Go refactoring edits from an in-memory module snapshot. The caller
-owns the working tree, validation before commit, persistence and undo.
+[![Go Reference](https://pkg.go.dev/badge/github.com/Locker-Room-Tools/gosig.svg)](https://pkg.go.dev/github.com/Locker-Room-Tools/gosig)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-- `Append` adds a required trailing parameter and checks direct callers with
-  the Go type checker.
-- `Rename` runs gopls in a temporary directory, verifies its edits against
-  typed references and checks the new bindings.
+Compute Go refactorings from a module snapshot. Get replacement files and
+diagnostics back without changing your working tree.
 
-## Try it
+```diff
+-func Get(id int) {}
+-func use() { Get(1) }
++func Get(id int, refresh bool) {}
++func use() { Get(1, false) }
+```
 
-Use Go 1.26 and keep the module's dependencies in the local Go cache.
-Rename also requires `gopls` on PATH (tested with v0.24.0).
+| Operation | Target | How it works |
+| --- | --- | --- |
+| [Append](#append-a-parameter) | Function or method | Adds a trailing parameter and checks direct calls with the Go type checker |
+| [Rename](#rename-a-symbol) | Function, method or defined type | Runs gopls on a private copy and verifies that references still bind to the same declaration |
+
+[Runnable Go example](example_test.go) · [Local CLI](cmd/gosig/README.md) · [Limits](#limits)
+
+## Install
+
+Use Go 1.26 and cache the target module's dependencies locally.
+Only Rename needs `gopls` on PATH (tested with v0.24.0).
 
 ```sh
 go get github.com/Locker-Room-Tools/gosig@main
 ```
 
+## Append a parameter
+
+Pass a complete, trusted module as `gosig.Files`. Use slash-separated paths
+relative to the module root and non-nil bytes for regular files.
+
 ```go
-package main
-
-import (
-    "context"
-    "fmt"
-    "log"
-
-    "github.com/Locker-Room-Tools/gosig"
-)
-
-func main() {
-    files := gosig.Files{
-        "go.mod": []byte("module example.org/store\ngo 1.26\n"),
-        "store.go": []byte("package store\nfunc Get(id int) {}\nfunc use() { Get(1) }\n"),
-    }
-    arg := "false"
-    result, err := gosig.Append(context.Background(), files, gosig.AppendParameter{
-        File: "store.go", Symbol: "Get(int)",
-        Name: "refresh", Type: "bool", Argument: &arg,
-    })
-    if err != nil {
-        log.Fatal(err)
-    }
-    for _, change := range result.Changes {
-        fmt.Printf("%s\n%s", change.Path, change.Data)
-    }
+files := gosig.Files{
+    "go.mod":   []byte("module example.org/store\ngo 1.26\n"),
+    "store.go": []byte("package store\nfunc Get(id int) {}\nfunc use() { Get(1) }\n"),
 }
+arg := "false"
+result, err := gosig.Append(ctx, files, gosig.AppendParameter{
+    File: "store.go", Symbol: "Get(int)",
+    Name: "refresh", Type: "bool", Argument: &arg,
+})
 ```
 
-The example changes the declaration to `Get(id int, refresh bool)` and the
-call to `Get(1, false)`. For a method, include its receiver and parameter
-types, for example `*Store.Get(int)`. Use the same selector with
-`gosig.Rename(ctx, files, "store.go", "*Store.Get(int)", "Fetch")`.
+| Argument | Result |
+| --- | --- |
+| Pointer to an expression | Insert that expression at every direct call. Check its meaning and side effects at each site. |
+| `nil` | Change the declaration alone. Each affected call gets a `missing_argument` diagnostic. |
+| Pointer to an empty string | Return `invalid_argument` with no edits. |
 
-## Contract
+Leave `Position` unset or supply the current parameter count.
 
-Provide a complete snapshot of one trusted module, with slash-separated
-relative paths and non-nil bytes for regular files. Keep the snapshot
-immutable until the call returns. The library stages temporary files and
-invokes local Go tools. Use a context deadline to bound analysis.
+## Rename a symbol
 
-A successful candidate contains full replacement bytes for changed files in
-path order. Check that the input tree is still current before applying them.
-Errors return no edits. Use `errors.As` with `gosig.Refusal` to inspect
-reasons such as `unsupported` or `signature_conflict`.
+Use the original parameter types without parameter names. Include the
+receiver for a method (`*Store.Get(int)`) or use `type Store` for a defined type.
 
-A nil `Argument` changes the declaration alone. Each affected call produces
-a `missing_argument` diagnostic with a one-based line and byte column in the
-original file. The result needs follow-up edits before it builds. An explicit
-empty expression is invalid. If supplied, `Position` must equal the current
-parameter count.
+```go
+result, err := gosig.Rename(ctx, files, "store.go", "Get(int)", "Fetch")
+```
 
-## Scope
+## Handle the result
 
-Analysis covers the default build and the integration tag when declared.
-It cannot verify callers outside the module, reflection, or business intent.
-Check that a shared expression has the intended meaning and effects at every
-call. Append rejects indirect references, variadic declarations, generic
-functions and unnamed parameters. Workspaces, nested modules, vendoring
-and local module replacements are unsupported.
+1. Check `err`. Errors return no edits. Use `errors.As` with `gosig.Refusal`
+   for reasons such as `unsupported` or `signature_conflict`.
+2. Inspect `result.Diagnostics`. A missing argument requires a follow-up
+   edit before the code builds. Locations use one-based lines and byte
+   columns in the original file.
+3. Review `result.Changes` in path order. Each `Data` field contains the
+   entire replacement file. Verify the input is still current before
+   writing. Your application owns persistence and undo.
 
-Run `go test -race ./...` to check the library. The gopls test skips when
-the executable is unavailable.
+## Limits
+
+Keep inputs immutable during analysis. Set a context deadline to bound local
+Go tooling. Analysis covers the default build and the integration tag when
+declared. It cannot verify external callers, reflection or business intent.
+
+Append rejects indirect references, variadic declarations, generic functions
+and unnamed parameters. Workspaces, nested modules, vendoring and local
+module replacements are unsupported.
+
+## Development
+
+Run `go test -race ./...` and `go vet ./...`. The gopls test skips when the
+executable is unavailable. The root package implements both operations.
+The [command](cmd/gosig) imports the same public API as any other caller.
 
 Extracted from [Omform](https://github.com/Locker-Room-Tools/omform).
 Distributed under the [MIT license](LICENSE).
