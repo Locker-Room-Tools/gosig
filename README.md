@@ -92,3 +92,7 @@ The [command](cmd/gosig) imports the same public API as any other caller.
 
 Extracted from [Omform](https://github.com/Locker-Room-Tools/omform).
 Distributed under the [MIT license](LICENSE).
+
+Pull requests into `dev` and `main` run formatting, vet and tests on Linux.
+Checks into `main` also install gopls for the Rename test. Documentation-only
+changes to Markdown or LICENSE skip CI.
