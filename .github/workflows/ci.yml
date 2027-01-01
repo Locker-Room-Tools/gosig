@@ -36,6 +36,6 @@ jobs:
       - name: Enable the gopls rename test
         if: github.base_ref == 'main'
         run: |
-          go install golang.org/x/tools/gopls@v0.24.0
+          GOTOOLCHAIN=go1.27.4 go install golang.org/x/tools/gopls@v0.24.0
           gopls version
       - run: go test -count=1 ./...
